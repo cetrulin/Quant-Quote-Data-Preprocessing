@@ -1,18 +1,16 @@
-# -*- coding: utf-8 -*-
+# Period concatenation, overnight warm-up row trimming, and Weka/MOA ARFF export.
+# Author: Andres L. Suarez-Cetrulo
 
-# Data preparation at one-second level for Ph.D thesis
-# @author: Andres L. Suarez-Cetrulo
+import glob
+import logging
+import os
+import subprocess
+import time
+from pathlib import Path
 
 import pandas as pd
-import glob
-import time
-import logging
 import yaml
-import subprocess
-import os
 
-
-# Global attributes
 SLASH = os.path.sep
 
 
@@ -20,47 +18,60 @@ def get_datetime_format(date):
     return time.strptime(date, "%Y-%m-%d")
 
 
-def load_config():
-    # Load global parameters as paths, symbols and periods to iterate through
-    with open(os.path.sep.join(['.','config.yaml']), 'r') as f:
-        config = yaml.safe_load(f.read())['merging']
+def load_config(config_path="./config.yaml"):
+    with open(config_path, encoding="utf-8") as f:
+        config = yaml.safe_load(f.read())["merging"]
 
-    # Path where every individual folder is located
-    config['path'] = config['src_path'] + config['level'] + '-level' + SLASH + config['eft'] + SLASH
-    config['filename_pattern'] = config['eft'] + '_*_indicators.csv.gz'
-    config['start_date'] = get_datetime_format(config['start'])
-    config['end_date'] = get_datetime_format(config['end'])
-    config['name'] = '_'.join([config['eft'], config['output_subname'], config['level']])+'-level'
-    config['output'] = config['path'] + config['name']
+    config["path"] = (
+        os.path.join(config["src_path"], f"{config['level']}-level", config["eft"]) + SLASH
+    )
+    config["filename_pattern"] = config["eft"] + "_*_indicators.csv.gz"
+    config["start_date"] = get_datetime_format(config["start"])
+    config["end_date"] = get_datetime_format(config["end"])
+    config["name"] = "_".join([config["eft"], config["output_subname"], config["level"]]) + "-level"
+    config["output"] = os.path.join(config["path"], config["name"])
 
-    # The feature set in 15min and 30min levels differ to avoid considering dependencies across days
-    config['featureset'] = config['columns'+config['level']] if config['level'] in ['15min', '30min'] \
-        else config['columns']
-
+    # Coarser 15min and 30min streams drop long-window indicators to prevent cross-day dependencies.
+    config["featureset"] = (
+        config["columns" + config["level"]]
+        if config["level"] in ["15min", "30min"]
+        else config["columns"]
+    )
     return config
 
 
 def save_dataset(config, df):
-    logging.info('Saving csv file...')
-    if config['export_csv']:
-        df.to_csv(config['path'] + config['name'] + '.csv.gz', sep=',', index=False, compression='gzip')
+    os.makedirs(config["path"], exist_ok=True)
+    logging.info("Saving csv file...")
+    if config["export_csv"]:
+        df.to_csv(
+            os.path.join(config["path"], config["name"] + ".csv.gz"),
+            sep=",",
+            index=False,
+            compression="gzip",
+        )
 
-    if config['export_arff']:
-        df.to_csv(config['path'] + config['name'] + '.csv', sep=',', index=False)  # excluding index -> datetime
-        logging.info('Creating arff file...')
+    if config["export_arff"]:
+        df.to_csv(os.path.join(config["path"], config["name"] + ".csv"), sep=",", index=False)
+        logging.info("Creating arff file...")
         create_arff_file(config)
         delete_csv(config)
 
 
 def create_arff_file(config):
-    command = ['java', config['java_mem'], '-classpath', config['wekadev_libpath'],
-               'weka.core.converters.CSVLoader', config['output'] + '.csv', '>', config['output'] + '.arff']
-    log_and_print('--')
-    log_and_print('If the arff is not generated, run the next command in the terminal: '+'\n')
-    log_and_print(str(' '.join(command)))
-    log_and_print('--')
-    f = open(config['output'] + '.arff', "w")
-    subprocess.call(command, stdout=f)
+    csv_file = config["output"] + ".csv"
+    arff_file = config["output"] + ".arff"
+    command = [
+        "java",
+        config["java_mem"],
+        "-classpath",
+        config["wekadev_libpath"],
+        "weka.core.converters.CSVLoader",
+        csv_file,
+    ]
+    log_and_print(f"Running Weka CSVLoader: {' '.join(command)} > {arff_file}")
+    with open(arff_file, "w", encoding="utf-8") as f:
+        subprocess.run(command, stdout=f, check=True)
 
 
 def log_and_print(string):
@@ -69,58 +80,55 @@ def log_and_print(string):
 
 
 def delete_csv(config):
-    run_bash(['rm', '-rvf', (config['output'] + '.csv')])
+    Path(config["output"] + ".csv").unlink(missing_ok=True)
 
 
 def run_bash(command):
     try:
-        # print(command)
         byteoutput = subprocess.check_output(command)
-        return byteoutput.decode('UTF-8').rstrip()
+        return byteoutput.decode("UTF-8").rstrip()
     except subprocess.CalledProcessError as e:
         print("Error running command.", e.output)
         return None
 
 
 def get_min_time(conf, df):
+    rows_to_remove = int(conf["rows_per_day_to_remove"][str(conf["level"])])
+    return min(df[rows_to_remove:].index.tolist()).time()
 
-    # Return the time of the minimum datetime
-    return min(df[int(conf['rows_per_day_to_remove'][str(conf['level'])]):].index.tolist()).time()
 
-
-def merge():
-    # Set logging level
+def merge(config_path="./config.yaml"):
     logger = logging.getLogger()
     logger.setLevel(logging.DEBUG)
 
-    # Load settings and declare DF
-    df = pd.DataFrame()
-    config = load_config()
+    config = load_config(config_path)
+    frames = []
+    pattern = os.path.join(config["path"], config["filename_pattern"])
 
-    # Iterate through collection of processed data with indicators
-    for filename in sorted(glob.glob(config['path'] + config['filename_pattern'])):
-        # Extract dates from filename
-        aux_dates = filename.replace(config['path'] + config['eft']+'_(', '')
-        aux_dates = aux_dates.replace(')_indicators.csv.gz', '')
-        dates = aux_dates.split('_to_')
+    for filename in sorted(glob.glob(pattern)):
+        prefix = os.path.join(config["path"], f"{config['eft']}_(")
+        aux_dates = filename.replace(prefix, "").replace(")_indicators.csv.gz", "")
+        dates = aux_dates.split("_to_")
 
-        # If file in date range, add it to DF
-        if get_datetime_format(dates[0]) >= config['start_date'] and \
-                get_datetime_format(dates[1]) <= config['end_date']:
-            logging.info('Importing data period ' + str(dates[0]) + ' to ' + str(dates[1]) + '.')
+        if (
+            get_datetime_format(dates[0]) >= config["start_date"]
+            and get_datetime_format(dates[1]) <= config["end_date"]
+        ):
+            logging.info(f"Importing data period {dates[0]} to {dates[1]}.")
             new_df = pd.read_csv(filename, encoding="utf-8", index_col=0, sep=";")
-            new_df['datetime'] = new_df.index  # save string readable timestamp as a column
+            new_df["datetime"] = new_df.index
             new_df.index = pd.to_datetime(new_df.index)
 
-            # If required, remove times if there are dependencies from previous days,
-            #  or missing values in certain dates that we should avoid.
-            min_time = '09:30' if int(config['rows_per_day_to_remove'][str(config['level'])]) == 0 \
-                else get_min_time(config, new_df)
-            df = df.append(new_df.between_time(min_time, '16:00')[config['featureset']])
+            # Trim morning warm-up rows whose rolling windows depend on the prior trading session.
+            rows_to_remove = int(config["rows_per_day_to_remove"][str(config["level"])])
+            min_time = "09:30" if rows_to_remove == 0 else get_min_time(config, new_df)
+            frames.append(new_df.between_time(min_time, "16:00")[config["featureset"]])
 
+    df = pd.concat(frames) if frames else pd.DataFrame(columns=config["featureset"])
     save_dataset(config, df)
-    logging.info('Done!')
+    logging.info("Done!")
+    return df
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     merge()
