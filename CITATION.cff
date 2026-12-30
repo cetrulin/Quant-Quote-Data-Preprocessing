@@ -1,0 +1,64 @@
+cff-version: 1.2.0
+message: "If you use this preprocessing pipeline in your research, please cite the doctoral thesis and companion papers below."
+title: "Quant-Quote-Data-Preprocessing: Intraday Financial Stream Preparation and Technical Indicator Engineering"
+version: "1.0.0"
+type: software
+license: Apache-2.0
+repository-code: "https://github.com/cetrulin/Quant-Quote-Data-Preprocessing"
+authors:
+  - family-names: "Suarez-Cetrulo"
+    given-names: "Andres L."
+preferred-citation:
+  type: thesis
+  title: "Adaptive Algorithms For Classification On High-Frequency Data Streams: Application To Finance"
+  authors:
+    - family-names: "Suarez-Cetrulo"
+      given-names: "Andres L."
+  institution:
+    name: "Universidad Carlos III de Madrid"
+  year: 2022
+  thesis-type: "PhD thesis"
+  url: "https://hdl.handle.net/10016/35821"
+references:
+  - type: article
+    title: "Incremental Market Behavior Classification in Presence of Recurring Concepts"
+    authors:
+      - family-names: "Suarez-Cetrulo"
+        given-names: "Andres L."
+      - family-names: "Cervantes"
+        given-names: "Alejandro"
+      - family-names: "Quintana"
+        given-names: "David"
+    journal: "Entropy"
+    volume: 21
+    issue: 1
+    pages: "25"
+    year: 2019
+    doi: "10.3390/e21010025"
+  - type: article
+    title: "ProteuS: A Generative Approach for Simulating Concept Drift in Financial Markets"
+    authors:
+      - family-names: "Suarez-Cetrulo"
+        given-names: "Andres L."
+      - family-names: "Cervantes"
+        given-names: "Alejandro"
+      - family-names: "Quintana"
+        given-names: "David"
+    journal: "arXiv preprint arXiv:2509.11844"
+    year: 2025
+    doi: "10.48550/arXiv.2509.11844"
+    url: "https://arxiv.org/abs/2509.11844"
+  - type: article
+    title: "A growing concept history of recurring classifiers for high-frequency data streams"
+    authors:
+      - family-names: "Suarez-Cetrulo"
+        given-names: "Andres L."
+      - family-names: "Cervantes"
+        given-names: "Alejandro"
+      - family-names: "Quintana"
+        given-names: "David"
+    journal: "Neurocomputing"
+    volume: 684
+    pages: "133506"
+    year: 2026
+    doi: "10.1016/j.neucom.2026.133506"

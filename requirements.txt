@@ -1,0 +1,8 @@
+# Python libraries (Python 3.10+)
+numpy>=1.26.4,<3.0.0
+pandas>=2.2.2,<3.0.0
+matplotlib>=3.8.4,<4.0.0
+PyYAML>=6.0.2,<7.0.0
+TA-Lib>=0.4.32,<1.0.0
+
+# Optional Java runtime (Java 11+) for CSV-to-ARFF export via lib/weka-dev-3.7.12.jar
