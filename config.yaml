@@ -8,14 +8,11 @@
 # src_subdirectory: 'raw/quantquote/1-second-level/242321_csv/'
 
 
-# paths local
-#data_path: '/Users/asuarez/Downloads'
-#output_path: '/Users/asuarez/data/'
-#zipfile_path: '/Users/asuarez/Downloads' # only needed if data is compressed
-data_path: 'C:\Users\suare\data\raw\quantquote' # '/Users/asuarez/Downloads'
-output_path: 'C:\Users\suare\data\'
-zipfile_path: 'C:\Users\suare\data\raw\quantquote' # only needed if data is compressed
-src_subdirectory: '\order_530886\' # '\order_530886\'  # '\242321_csv\'
+# Local paths (relative defaults; point to your local raw QuantQuote order folder)
+data_path: 'data/'
+output_path: 'output/'
+zipfile_path: 'data/' # only needed if uncompress is True
+src_subdirectory: 'order_530886/' # 'order_530886/' (minute) or '242321_csv/' (second)
 file_prefix:
     242321_csv: ''           # no prefix for 1 sec level orders
     order_530886: 'table_'   # for 1 min level
@@ -142,15 +139,15 @@ merging:
     # ------------------
 
     # Path that contains the processed CSVs
-    src_path: '/Users/asuarez/data/analysis/quantquote/'
+    src_path: 'output/analysis/quantquote/'
 
     # Select files to be exported
     export_csv: True  # Saved also a dataset compressed as csv.gz
     export_arff: True
 
-    # For the conversion to ARFF 
+    # For the conversion to ARFF
     java_mem: '-Xmx3074m'
-    wekadev_libpath: '/Applications/moa-release-2017.06/src/moa-2017.06-sources/lib/weka-dev-3.7.12.jar'
+    wekadev_libpath: 'lib/weka-dev-3.7.12.jar'
 
     # For testing
     compare_against: ['1min','30s','15s','5s']  # '15min', '5min', '1min', '30s', '15s', '10s', '15s', '10s','5s','1s'
