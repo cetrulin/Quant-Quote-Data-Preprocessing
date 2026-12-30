@@ -52,6 +52,7 @@ def save_dataset(config, df):
         )
 
     if config["export_arff"]:
+        # Exclude datetime index so Weka CSVLoader emits numeric attributes plus the target label.
         df.to_csv(os.path.join(config["path"], config["name"] + ".csv"), sep=",", index=False)
         logging.info("Creating arff file...")
         create_arff_file(config)
@@ -106,8 +107,8 @@ def merge(config_path="./config.yaml"):
     pattern = os.path.join(config["path"], config["filename_pattern"])
 
     for filename in sorted(glob.glob(pattern)):
-        prefix = os.path.join(config["path"], f"{config['eft']}_(")
-        aux_dates = filename.replace(prefix, "").replace(")_indicators.csv.gz", "")
+        base = os.path.basename(filename)
+        aux_dates = base.removeprefix(f"{config['eft']}_(").removesuffix(")_indicators.csv.gz")
         dates = aux_dates.split("_to_")
 
         if (

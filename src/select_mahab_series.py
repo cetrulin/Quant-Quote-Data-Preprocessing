@@ -18,8 +18,8 @@ config: dict[str, Any] = {
     "category": {"unespecified": ["spy"]},
     "extension": ".csv",
     "separator": ";",
-    "desired_length": 550,
-    "pattern": "_no_missing_data",
+    "desired_length": 550,  # Rolling return window length for Mahalanobis regime selection
+    "pattern": "_no_missing_data",  # Suffix written by 1_rawdata_processing_new after gap filling
     "cols": ["open", "high", "low", "close", "volume", "datetime", "gap", "timestamp"],
     "names_per_set": {
         "dev": "devset",
@@ -128,14 +128,17 @@ def identify_state(
 ) -> pd.DataFrame:
     """Identify candidate end-of-window rows for Mahalanobis state 1, 2, or 3."""
     if state_id == 1:
+        # State 1 (sideways): top-35 roll_std windows within |SMA| <= thresh (0 return = dead gap).
         selected_df = mahabset_df[mahabset_df[f"{sma_col}_abs"] <= config["desired_abs_mean_tresh"]]
         top_std = list(selected_df["roll_std"].nlargest(35))
         return selected_df[selected_df["roll_std"].isin(top_std)]
     if state_id == 2:
+        # State 2 (downward): skip illiquid zero-return spans, then pick the 20 lowest return SMAs.
         selected_df = mahabset_df[mahabset_df[f"{sma_col}_abs"] >= config["desired_abs_min_tresh"]]
         lowest_sma = list(selected_df[sma_col].nsmallest(20))
         return selected_df[selected_df[sma_col].isin(lowest_sma)]
     if state_id == 3:
+        # State 3 (upward): select the 20 highest positive rolling return windows.
         highest_sma = list(mahabset_df[sma_col].nlargest(20))
         return mahabset_df[mahabset_df[sma_col].isin(highest_sma)]
     raise ValueError(f"Unsupported Mahalanobis state_id: {state_id}")
@@ -147,6 +150,7 @@ def remove_non_trading_hours_minimised(
     trading_dates = _load_trading_dates(cfg)
     df = df.copy()
     df.index = pd.to_datetime(df["datetime"])
+    # Keep regular US session bars (09:31-15:59); the two annual 13:00 early closes are not split.
     df = df.between_time("09:31", "15:59")
     return df[df.index.astype(str).str[:10].isin(trading_dates)]
 
@@ -172,6 +176,7 @@ def remove_non_trading_hours(
         }
         df = df.resample(level.split("-")[0]).agg(ohlc_dict)
 
+    # Keep regular US session bars (09:31-15:59); the two annual 13:00 early closes are not split.
     df = df.between_time("09:31", "15:59")
     df = df[df.index.astype(str).str[:10].isin(trading_dates)].copy()
 
@@ -269,6 +274,7 @@ def compute(
 def compute_seconds(
     cfg: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
+    # Second-level streams roll quarterly windows: (q-2 = Mahalanobis, q-1 = dev, q = train).
     active_cfg = cfg if cfg is not None else config
     mahab_m = "07"
     dev_m = "10"
@@ -304,6 +310,7 @@ def compute_seconds(
 def compute_minutes(
     cfg: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
+    # Minute/hour streams roll yearly windows: (year-2 = Mahalanobis, year-1 = dev, year = train).
     active_cfg = cfg if cfg is not None else config
     files: dict[str, Any] = {}
     files_for_indicators: list[str] = []

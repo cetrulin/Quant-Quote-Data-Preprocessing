@@ -72,18 +72,27 @@ def _write_synthetic_second_order(base_dir: Path, dates: list[str], symbol: str 
         df.to_csv(day_folder / f"{symbol}.csv", header=False, index=False)
 
 
-def _write_synthetic_minute_order(base_dir: Path, dates: list[str], symbol: str = "spy") -> None:
+def _write_synthetic_minute_order(
+    base_dir: Path,
+    dates: list[str],
+    symbol: str = "spy",
+    include_midnight_bars: bool = False,
+) -> None:
     """Write deterministic QuantQuote minute-level CSVs (HHMM timestamps, unscaled float prices)."""
     rng = np.random.default_rng(123)
     order_dir = base_dir / "order_530886"
     price = 310.0
+    minutes = [
+        *([0, 5, 30] if include_midnight_bars else []),
+        *range(9 * 60, 16 * 60 + 10),
+    ]
 
     for d_str in dates:
         ymd_int = int(d_str.replace("-", ""))
         day_folder = order_dir / str(ymd_int)
         day_folder.mkdir(parents=True, exist_ok=True)
         rows = []
-        for idx, minute_of_day in enumerate(range(9 * 60, 16 * 60 + 10)):
+        for idx, minute_of_day in enumerate(minutes):
             if idx % 17 == 8:
                 continue
             hhmm = (minute_of_day // 60) * 100 + (minute_of_day % 60)
@@ -204,7 +213,9 @@ def test_rawdata_processing_new_minute_modes(tmp_path: Path):
 
     data_dir = tmp_path / "data"
     out_dir = tmp_path / "output"
-    _write_synthetic_minute_order(data_dir, ["2014-12-01", "2014-12-02"], symbol="spy")
+    _write_synthetic_minute_order(
+        data_dir, ["2014-12-01", "2014-12-02"], symbol="spy", include_midnight_bars=True
+    )
 
     with open(REPO_ROOT / "config.yaml", encoding="utf-8") as f:
         cfg = yaml.safe_load(f.read())
@@ -346,7 +357,8 @@ def test_mahalanobis_selection_and_create_ti(tmp_path: Path):
     manifest = tmp_path / "files_for_indicators_lvl-m.csv"
     pd.DataFrame({"files": file_list}).to_csv(manifest)
 
-    ti_out = tmp_path / "ti_out"
+    # Use a directory containing '_ind' to guard against path-substring replacement regressions.
+    ti_out = tmp_path / "ti_indicators_out"
     generated = create_ti.run_create_ti(
         manifest_paths=[str(manifest)],
         result_path=str(ti_out),
@@ -372,6 +384,79 @@ def test_mahalanobis_selection_and_create_ti(tmp_path: Path):
         arff_file = ti_out / "5min-level" / "1" / "spy_train.arff"
         assert arff_file.is_file()
         assert "@attribute macd_macd numeric" in arff_file.read_text(encoding="utf-8")
+
+
+def test_coarse_15min_30min_features_and_split_level(tmp_path: Path):
+    raw1 = _load_src_module("1_rawdata_processing.py", "raw1_coarse")
+    test2 = _load_src_module("2_testing.py", "test2_coarse")
+    merge3 = _load_src_module("3_merge_periods_and_create_arff.py", "merge3_coarse")
+
+    assert test2.split_level("15min", list(test2.EQUIVALENCE.keys())) == ["15", "min"]
+    assert test2.split_level("30s", list(test2.EQUIVALENCE.keys())) == ["30", "s"]
+    assert test2.split_level("1h", list(test2.EQUIVALENCE.keys())) == ["1", "h"]
+
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "output"
+    days = [
+        "2014-12-01",
+        "2014-12-02",
+        "2014-12-03",
+        "2014-12-04",
+        "2014-12-05",
+        "2015-01-02",
+    ]
+    _write_synthetic_second_order(data_dir, days, symbol="spy")
+
+    with open(REPO_ROOT / "config.yaml", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f.read())
+
+    cfg.update(
+        {
+            "data_path": str(data_dir),
+            "output_path": str(out_dir),
+            "src_subdirectory": "242321_csv",
+            "uncompress": False,
+            "dev_period": True,
+            "efts": [0],
+            "levels": ["30min", "15min"],
+            "years": [2014],
+        }
+    )
+    cfg["merging"].update(
+        {
+            "eft": "S&P500",
+            "level": "30min",
+            "start": "2014-12-01",
+            "end": "2014-12-31",
+            "output_subname": "devset",
+            "src_path": str(out_dir / "analysis" / "quantquote"),
+            "export_csv": True,
+            "export_arff": False,
+            "efts": ["S&P500"],
+            "levels": ["30min"],
+            "periods": {"devset": ["2014-12-01", "2014-12-31"]},
+            "compare_efts": [],
+            "compare_against": ["15min"],
+        }
+    )
+    cfg_path = tmp_path / "config_coarse.yaml"
+    with open(cfg_path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg, f)
+
+    raw1.compute(str(cfg_path))
+    test2.run_tests(str(cfg_path))
+    merged_30m = merge3.merge(str(cfg_path))
+    assert list(merged_30m.columns) == cfg["merging"]["columns30min"]
+    assert "macd_macd" not in merged_30m.columns
+    assert "sma_20" not in merged_30m.columns
+
+    cfg["merging"]["level"] = "15min"
+    with open(cfg_path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg, f)
+    merged_15m = merge3.merge(str(cfg_path))
+    assert list(merged_15m.columns) == cfg["merging"]["columns15min"]
+    assert "sma_20" in merged_15m.columns
+    assert "sma_30" not in merged_15m.columns
 
 
 def test_2_testing_detects_missing_values():

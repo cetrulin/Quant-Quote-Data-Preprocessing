@@ -40,6 +40,7 @@ INDICATORS = [
     "ppo",
 ]
 
+# Optimal 18-indicator subset identified via grid search; omits volume features for ProteuS series.
 BEST_INDICATOR_COLUMNS = [
     "rsi_10",
     "willr_10",
@@ -161,11 +162,11 @@ def create_arff_file(
     java_mem: str = "-Xmx3074m",
 ) -> str:
     """Convert an indicator CSV file into a Weka/MOA ARFF file using CSVLoader."""
+    # Weka CSVLoader emits '@attribute label numeric'; switch to '{0, 1}' for nominal MOA tasks.
     csv_stem = filename[:-4] if filename.endswith(".csv") else filename
-    arff_target = csv_stem.replace("_ind", "") + ".arff"
-    if output is not None:
-        out_stem = output[:-4] if output.endswith(".csv") else output
-        arff_target = out_stem.replace("_ind", "") + ".arff"
+    target_stem = (output[:-4] if output.endswith(".csv") else output) if output else csv_stem
+    target_path = Path(target_stem)
+    arff_target = str(target_path.with_name(target_path.name.removesuffix("_ind") + ".arff"))
 
     Path(os.path.dirname(arff_target) or ".").mkdir(parents=True, exist_ok=True)
     command = [
@@ -220,6 +221,7 @@ def compute_indicators_for_file(
     multi_window_inds = (
         ["ema", "sma", "wma", "trima"] if mode == "indicators_fullset" else ["ema", "sma", "trima"]
     )
+    # Price-only modes skip volume-based indicators (ADOSC, OBV, MFI) for synthetic price streams.
     excluded_inds = [] if mode == "indicators_fullset" else ["adosc", "obv", "mfi"]
 
     for ind in INDICATORS:
@@ -239,7 +241,7 @@ def compute_indicators_for_file(
     df["label"] = np.where(df["close_t+1"] > df["close"], 1, 0)
     df = df.dropna().copy()
 
-    # Encode US regular session progress (09:30 to 16:00, 6.5 hours) and 5-day trading week on S^1.
+    # Encode US regular session (09:30=34200s to 16:00=57600s, ignoring 2 early closes/yr) on S^1.
     start_market = 34200.0
     end_market = 57600.0
     dt_series = pd.to_datetime(df["datetime"])
@@ -262,7 +264,7 @@ def compute_indicators_for_file(
     else:
         raise ValueError(f"Unsupported feature selection mode: '{mode}'")
 
-    # Drop morning bars whose 33-bar MACD/moving-average windows overlap the prior trading day.
+    # Drop morning bars (up to ~35-45m lookback) whose windows overlap pre-market or prior-day data.
     df["datetime"] = dt_series
     df = df.set_index("datetime", drop=True)
     if "m-level" in level:

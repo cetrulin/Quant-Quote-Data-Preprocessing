@@ -16,6 +16,8 @@ SLASH = os.path.sep
 EQUIVALENCE = {
     "s": 1,
     "min": 60,
+    "h": 3600,
+    "d": 86400,
 }
 LOGLEVEL = logging.DEBUG
 
@@ -66,6 +68,7 @@ def log_iteration(config):
 
 
 def _select_featureset(conf):
+    # 15min and 30min drop MACD/PPO and 20-30 bar MAs so windows do not span across trading days.
     key = "columns" + conf["level"]
     base = conf[key] if conf["level"] in ["15min", "30min"] else conf["columns"]
     return list(base)
@@ -96,6 +99,7 @@ def new_config(nconf):
     nconf["output"] = os.path.join(nconf["path"], nconf["name"])
     nconf["featureset"] = _select_featureset(nconf)
 
+    # Append gap_t+1 only for cross-level gap auditing; ARFF export excludes this diagnostic column.
     if "gap_t+1" not in nconf["featureset"]:
         nconf["featureset"].append("gap_t+1")
     return nconf
@@ -106,8 +110,8 @@ def load_data(conf, min_time=""):
     pattern = os.path.join(conf["path"], conf["filename_pattern"])
 
     for filename in sorted(glob.glob(pattern)):
-        prefix = os.path.join(conf["path"], f"{conf['eft']}_(")
-        aux_dates = filename.replace(prefix, "").replace(")_indicators.csv.gz", "")
+        base = os.path.basename(filename)
+        aux_dates = base.removeprefix(f"{conf['eft']}_(").removesuffix(")_indicators.csv.gz")
         dates = aux_dates.split("_to_")
 
         if (
@@ -144,16 +148,10 @@ def get_min_time(conf, df):
 
 
 def split_level(txt, seps):
-    default_sep = seps[0]
-    level = ""
-    for sep in seps[1:]:
-        aux_len = len(txt)
-        txt = txt.replace(sep, default_sep)
-        level = sep if len(txt) != aux_len else level
-
-    level_split = [i.strip() for i in txt.split(default_sep)]
-    level_split[1] = default_sep if level == "" else level
-    return level_split
+    for sep in sorted(seps, key=len, reverse=True):
+        if txt.endswith(sep):
+            return [txt[: -len(sep)].strip(), sep]
+    raise ValueError(f"Unrecognized frequency level '{txt}' for units {seps}")
 
 
 def plot_stats(cl_df, ol_df, scl, sol):
@@ -253,6 +251,7 @@ def get_percentage_of_gaps(cl_df, ol_df):
 def compare_levels(cl_df, ol_df, c_level, o_level, featureset):
     logging.info(f"Comparing o_level={o_level} against c_level={c_level}")
 
+    # Convert both frequency labels to seconds (e.g. 30min -> 1800s) to check expected row ratios.
     scl = int(c_level[0]) * EQUIVALENCE[c_level[1]]
     sol = int(o_level[0]) * EQUIVALENCE[o_level[1]]
 
@@ -274,6 +273,7 @@ def compare_levels(cl_df, ol_df, c_level, o_level, featureset):
 
 
 def compare_efts(ce_df, oe_df, c_eft, o_eft):
+    # Non-US ETFs such as IBEX (EWP) may diverge in row counts due to distinct holiday calendars.
     logging.info(f"Comparing o_eft={o_eft} against c_eft={c_eft}")
     test_number_of_rows(ce_df, oe_df, "eft", 1, 1)
 

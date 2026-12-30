@@ -287,7 +287,7 @@ def test_ab_parity_1_rawdata_new_orders_and_modes(
         cfg["dev_period"] = False
         cfg["efts"] = [0]
         cfg["years"] = {"order_530886": [2014]}
-        cfg["levels"] = {"order_530886": ["5min", "1min"]}
+        cfg["levels"] = {"order_530886": ["1h", "5min", "1min"]}
         cfg["options"] = {
             "resample_from_close": resample_from_close,
             "fill_missing_values_mode": fill_mode,
@@ -306,7 +306,7 @@ def test_ab_parity_1_rawdata_new_orders_and_modes(
         mod.compute()
 
     suffix = "no" if fill_mode > 0 else "with"
-    for lvl in ("5min", "1min"):
+    for lvl in ("1h", "5min", "1min"):
         fname = f"S&P500_[2014-01-01_to_2015-01-01]_{suffix}_missing_data.csv.gz"
         df_leg = pd.read_csv(
             out_legacy / "analysis" / "quantquote" / f"{lvl}-level" / "S&P500" / fname, sep=";"
@@ -472,3 +472,95 @@ def test_ab_parity_mahalanobis_and_create_ti(tmp_path: Path, monkeypatch: pytest
         assert (leg_arff_out / "5m-level" / "20" / "spy_train.arff").read_text(
             encoding="utf-8"
         ) == (mod_arff_out / "5m-level" / "20" / "spy_train.arff").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not _git_has_baseline(), reason="Baseline commit 3503f05 not in git history")
+def test_ab_parity_mahalanobis_seconds_quarterly(tmp_path: Path):
+    legacy_mahab = _load_legacy_module(
+        "src/select_mahab_series.py", "legacy_mahab_sec", _shim_mahab
+    )
+    modern_mahab = _load_src_module("select_mahab_series.py", "modern_mahab_sec")
+
+    quant_dir = tmp_path / "quantquote" / "30s-level" / "S&P500"
+    quant_dir.mkdir(parents=True, exist_ok=True)
+    trading_dates = pd.read_csv(TRADING_DATES_CSV)["trading_dates"].astype(str)
+    iso_dates = trading_dates.apply(lambda x: f"{x[6:10]}-{x[3:5]}-{x[:2]}")
+
+    # Populate 2017-07, 2017-10, and all 4 quarters of 2018 to exercise compute_seconds() rolling.
+    quarters = [
+        ("2017-07", "2017-09-30"),
+        ("2017-10", "2017-12-31"),
+        ("2018-01", "2018-03-31"),
+        ("2018-04", "2018-06-30"),
+        ("2018-07", "2018-09-30"),
+        ("2018-10", "2018-12-31"),
+    ]
+    for q_prefix, q_end in quarters:
+        q_days = list(iso_dates[iso_dates.str.startswith(q_prefix)][:3])
+        rows = []
+        price = 210.0
+        for d_idx, day in enumerate(q_days):
+            times = pd.date_range(f"{day} 09:31:00", f"{day} 10:30:00", freq="30s")
+            for t_idx, ts in enumerate(times):
+                delta = (
+                    (0.4 if t_idx % 2 == 0 else -0.4)
+                    if d_idx == 0
+                    else (-0.15 if d_idx == 1 else 0.18)
+                )
+                close_p = max(40.0, round(price + delta, 4))
+                open_p = price
+                rows.append(
+                    {
+                        "open": open_p,
+                        "high": round(max(open_p, close_p) + 0.03, 4),
+                        "low": round(min(open_p, close_p) - 0.03, 4),
+                        "close": close_p,
+                        "volume": float(400 + t_idx),
+                        "datetime": str(ts),
+                        "gap": 0.0,
+                        "timestamp": int(ts.value // 10**9),
+                    }
+                )
+                price = close_p
+        pd.DataFrame(rows).to_csv(
+            quant_dir / f"S&P500_[{q_prefix}-01_to_{q_end}]_no_missing_data.csv",
+            sep=";",
+            index=False,
+        )
+
+    leg_out = tmp_path / "leg_sec_seeds"
+    mod_out = tmp_path / "mod_sec_seeds"
+    sec_overrides = {
+        "years_to_explore": ["2018"],
+        "desired_length": 40,
+        "desired_abs_mean_tresh": 0.05,
+        "path": str(tmp_path / "quantquote") + "/",
+        "lvl_str": "s",
+        "resample": False,
+    }
+    legacy_mahab.config.update({**sec_overrides, "output_path": str(leg_out)})
+    _, leg_files = legacy_mahab.compute_seconds()
+
+    _, mod_files = modern_mahab.compute_seconds(
+        {
+            **modern_mahab.config,
+            **sec_overrides,
+            "output_path": str(mod_out),
+            "trading_dates_path": str(TRADING_DATES_CSV),
+        }
+    )
+    assert len(leg_files) == len(mod_files) == 20
+
+    for period_id in range(1, 5):
+        for fname in (
+            "spy_devset.csv",
+            "spy_train.csv",
+            "spy_mahalanobis_state_1.csv",
+            "spy_mahalanobis_state_2.csv",
+            "spy_mahalanobis_state_3.csv",
+        ):
+            pd.testing.assert_frame_equal(
+                pd.read_csv(leg_out / "30s-level" / str(period_id) / fname, sep=";"),
+                pd.read_csv(mod_out / "30s-level" / str(period_id) / fname, sep=";"),
+                check_exact=True,
+            )

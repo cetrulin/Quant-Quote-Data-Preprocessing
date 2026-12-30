@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quant-quote-data-preprocessing"
-version = "1.0.0"
+version = "0.5.0"
 description = "Intraday financial time-series preprocessing, TA-Lib technical indicator engineering, Mahalanobis regime selection, and Weka/MOA ARFF export"
 readme = "README.md"
 license = {text = "Apache-2.0"}

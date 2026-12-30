@@ -24,32 +24,32 @@ logger.setLevel(logging.DEBUG)
 def define_indicators():
     # Build dictionary of 26 TA-Lib technical indicator functions via the abstract API.
     indicator = {
-        "sma": abstract.Function("sma"),
-        "ema": abstract.Function("ema"),
-        "wma": abstract.Function("wma"),
-        "mom": abstract.Function("mom"),
-        "stoch": abstract.Function("stoch"),
-        "macd": abstract.Function("macd"),
-        "rsi": abstract.Function("rsi"),
-        "willr": abstract.Function("willr"),
-        "adosc": abstract.Function("adosc"),
-        "cci": abstract.Function("cci"),
-        "adx": abstract.Function("adx"),
-        "aroon": abstract.Function("aroon"),
-        "bbands": abstract.Function("bbands"),
-        "obv": abstract.Function("obv"),
-        "trima": abstract.Function("trima"),
-        "roc": abstract.Function("roc"),
-        "rocr": abstract.Function("rocr"),
-        "stochf": abstract.Function("stochf"),
-        "medprice": abstract.Function("medprice"),
-        "typprice": abstract.Function("typprice"),
-        "wclprice": abstract.Function("wclprice"),
-        "atr": abstract.Function("atr"),
-        "macdfix": abstract.Function("macdfix"),
-        "mfi": abstract.Function("mfi"),
-        "sar": abstract.Function("sar"),
-        "ppo": abstract.Function("ppo"),
+        "sma": abstract.Function("sma"),  # Simple Moving Average
+        "ema": abstract.Function("ema"),  # Exponential Moving Average
+        "wma": abstract.Function("wma"),  # Weighted Moving Average
+        "mom": abstract.Function("mom"),  # Momentum
+        "stoch": abstract.Function("stoch"),  # Stochastic slow (K and D)
+        "macd": abstract.Function("macd"),  # Moving Average Convergence/Divergence
+        "rsi": abstract.Function("rsi"),  # Relative Strength Index
+        "willr": abstract.Function("willr"),  # Williams' %R
+        "adosc": abstract.Function("adosc"),  # Chaikin A/D Oscillator
+        "cci": abstract.Function("cci"),  # Commodity Channel Index
+        "adx": abstract.Function("adx"),  # Average Directional Movement Index
+        "aroon": abstract.Function("aroon"),  # Aroon up/down
+        "bbands": abstract.Function("bbands"),  # Bollinger Bands
+        "obv": abstract.Function("obv"),  # On-Balance Volume
+        "trima": abstract.Function("trima"),  # Triangular Moving Average
+        "roc": abstract.Function("roc"),  # Rate of Change (%)
+        "rocr": abstract.Function("rocr"),  # Rate of Change Ratio (price / prev_price)
+        "stochf": abstract.Function("stochf"),  # Stochastic fast (K and D)
+        "medprice": abstract.Function("medprice"),  # Median Price
+        "typprice": abstract.Function("typprice"),  # Typical Price
+        "wclprice": abstract.Function("wclprice"),  # Weighted Close Price
+        "atr": abstract.Function("atr"),  # Average True Range
+        "macdfix": abstract.Function("macdfix"),  # MACD fixed 12/26
+        "mfi": abstract.Function("mfi"),  # Money Flow Index
+        "sar": abstract.Function("sar"),  # Parabolic SAR
+        "ppo": abstract.Function("ppo"),  # Percentage Price Oscillator
     }
     return indicator
 
@@ -105,6 +105,7 @@ def get_dates_quarter(year, quarter):
 
 
 def run_tests_minutes(df, result_path, level, start_date, end_date):
+    # US regular session spans 6.5 hours (09:30-16:00 ET) across ~251-252 trading days/year.
     os.makedirs(result_path, exist_ok=True)
     report_file = os.path.join(result_path, f"Tests_EFT{level}-level_[{start_date}-{end_date}].txt")
     in_range = df[(df["datetime"] > start_date) & (df["datetime"] <= end_date + " 23:59:59")]
@@ -114,6 +115,7 @@ def run_tests_minutes(df, result_path, level, start_date, end_date):
     total_seconds = len(in_range.between_time("09:30", "16:00"))
     test1 = minutes_of_market < total_seconds
 
+    # Resampling inserts NaN rows for missing bars within market hours so gap runs can be tallied.
     ohlc_dict = {"close": "last", "high": "max", "low": "min", "open": "first", "volume": "sum"}
     test = df.resample(level).agg(ohlc_dict)
     test = test[(test.index > start_date) & (test.index <= end_date + " 23:59:59")].copy()
@@ -429,9 +431,9 @@ def read_and_merge_collection(config, dates, symbol, level):
             new_df.columns = cols
 
             if "s" not in level:
-                # Convert HHMM integer timestamps (e.g. 930 -> 09:30) to milliseconds from midnight.
+                # Convert HHMM integers (including 00:00-00:59 values < 100) to ms from midnight.
                 new_df["milliseconds"] = new_df["milliseconds"].apply(
-                    lambda x: (int(str(x)[:-2]) * 60 + int(str(x)[-2:])) * 60 * 1000
+                    lambda x: ((int(x) // 100) * 60 + (int(x) % 100)) * 60 * 1000
                 )
 
             new_df = new_df.astype("double", copy=False)
@@ -452,6 +454,8 @@ def read_and_merge_collection(config, dates, symbol, level):
 
 
 def apply_corrections(df, level):
+    # QuantQuote encodes intraday time as ms from midnight (09:30 = 34.2M ms, 16:00 = 57.6M ms).
+    # Pre/post-market ticks are kept here for indicator warm-up; volume stays float for TA-Lib.
     midnight_sec = df["datetime"].astype("datetime64[ns]").astype(np.int64) // 10**9
     df["timestamp"] = (midnight_sec * 1000) + df["milliseconds"]
     df["timestamp_r"] = pd.to_datetime(df["timestamp"], unit="ms")
@@ -480,6 +484,7 @@ def resampling_data(df, end_date, level, start_date, options):
     list_of_days = df["datetime"].dt.date.unique()
     aux["datetime"] = aux.index.date
 
+    # Keep pre-market buffer (20m at 1s, 60m at 5s-30s, full day for min/h) for indicator warm-up.
     if level == "1s":
         start_time, end_time = "09:10", "16:20"
     elif "min" not in level:
@@ -488,6 +493,7 @@ def resampling_data(df, end_date, level, start_date, options):
         start_time, end_time = "00:00", "23:59"
     df = aux[aux["datetime"].isin(list_of_days)].between_time(start_time, end_time).copy()
 
+    # Mode 1 zeroes missing volume and ffills close into OHLC; Mode 2 ffills all; Mode 0 drops NaNs.
     mode = options["fill_missing_values_mode"]
     if mode == 1:
         df["gap"] = np.where(df["close"].isna(), 1.0, 0.0)
@@ -513,6 +519,7 @@ def resampling_data(df, end_date, level, start_date, options):
 
 
 def create_feature_set(df):
+    # Keep current bar t plus 4 lagged steps (t-1..t-4) for each OHLCV series.
     timeseries = ["low", "close", "open", "high", "volume"]
     ohlcv_timeseries_length = 5
 
@@ -520,6 +527,7 @@ def create_feature_set(df):
         for i in range(1, ohlcv_timeseries_length):
             df[f"{column}_t-{i}"] = df[column].shift(i)
 
+    # Default lookback is 10 bars, with multi-horizon moving averages at [5, 10, 20, 30] bars.
     default_timerange = 10
     extra_timeranges = [
         default_timerange // 2,
@@ -528,6 +536,7 @@ def create_feature_set(df):
         default_timerange * 3,
     ]
 
+    # Single-output indicators bind one column; multi-output ones (BBANDS, MACD, STOCH) unpack all.
     indicator = define_indicators()
     for key, fn in indicator.items():
         if key in ["ema", "sma", "wma", "trima"]:
